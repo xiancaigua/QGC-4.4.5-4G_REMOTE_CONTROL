@@ -18,6 +18,9 @@ FocusScope {
     property real throttle: 0
     // Updated only after a MANUAL_CONTROL sample has been handed to Vehicle.
     property double lastSentMs: 0
+    property real heartbeatAgeMs: -1
+    property real vehicleDataAgeMs: -1
+    property bool streamLinkReady: false
     property real requestedX: parent.width - width - 20
     property real requestedY: ScreenTools.defaultFontPixelHeight * 5
     property bool keyW: false
@@ -32,7 +35,7 @@ FocusScope {
     readonly property bool windowActive: !!Window.window && Window.window.active
     readonly property bool canControl: !!vehicle && !vehicle.joystickEnabled &&
                                        !vehicle.vehicleLinkManager.communicationLost &&
-                                       vehicle.joystickLinkReady() && !touchJoystickEnabled
+                                       streamLinkReady && !touchJoystickEnabled
     readonly property real yaw: ((keyD ? 1 : 0) - (keyA ? 1 : 0)) * sensitivity
     readonly property real roll: ((keyRight ? 1 : 0) - (keyLeft ? 1 : 0)) * sensitivity
     readonly property real pitch: ((keyUp ? 1 : 0) - (keyDown ? 1 : 0)) * sensitivity
@@ -56,17 +59,8 @@ FocusScope {
         lastSentMs = 0
     }
 
-    function prepareForSourceSwitch() {
-        if (!canControl || !windowActive || !visible) return false
-        controlEnabled = true
-        forceActiveFocus()
-        // Focus delivery is asynchronous after a confirmation dialog closes.
-        // The caller checks streamReady() after the first timer samples.
-        return true
-    }
-
     function streamReady() {
-        return controlEnabled && activeFocus && canControl && vehicle.joystickLinkReady() && windowActive &&
+        return controlEnabled && activeFocus && canControl && streamLinkReady && windowActive &&
                lastSentMs > 0 && Date.now() - lastSentMs < 200
     }
 
@@ -84,7 +78,12 @@ FocusScope {
         return false
     }
 
-    onVehicleChanged: stopControl()
+    onVehicleChanged: {
+        stopControl()
+        streamLinkReady = false
+        heartbeatAgeMs = -1
+        vehicleDataAgeMs = -1
+    }
     onCanControlChanged: if (!canControl) stopControl()
     onVisibleChanged: if (!visible) stopControl()
     onActiveFocusChanged: if (!activeFocus) stopControl()
@@ -105,6 +104,20 @@ FocusScope {
     Keys.onReleased: {
         if (controlEnabled && canControl && setKey(event.key, event.isAutoRepeat)) {
             event.accepted = true
+        }
+    }
+
+    Timer {
+        interval: 500
+        repeat: true
+        running: !!panel.vehicle
+        onTriggered: {
+            var now = Date.now()
+            var heartbeatTime = panel.vehicle.lastHeartbeatTimeMs()
+            var vehicleDataTime = panel.vehicle.lastVehicleMessageTimeMs()
+            panel.heartbeatAgeMs = heartbeatTime > 0 ? now - heartbeatTime : -1
+            panel.vehicleDataAgeMs = vehicleDataTime > 0 ? now - vehicleDataTime : -1
+            panel.streamLinkReady = panel.vehicle.joystickLinkReady()
         }
     }
 
@@ -192,8 +205,15 @@ FocusScope {
             text: !panel.vehicle ? qsTr("Connect a vehicle to enable") :
                   panel.vehicle.joystickEnabled ? qsTr("Physical joystick active") :
                   panel.touchJoystickEnabled ? qsTr("Disable touch joystick first") :
+                  !panel.streamLinkReady ? qsTr("Waiting for recent vehicle heartbeat and data") :
                   panel.activeFocus && panel.controlEnabled ? qsTr("Keyboard focus active") : qsTr("Click Enable to capture keys")
         }
+        QGCLabel { text: qsTr("Vehicle: %1; heartbeat: %2; data: %3")
+                         .arg(panel.vehicle ? qsTr("connected") : qsTr("disconnected"))
+                         .arg(panel.heartbeatAgeMs < 0 ? qsTr("unknown") : (panel.heartbeatAgeMs / 1000).toFixed(1) + "s ago")
+                         .arg(panel.vehicleDataAgeMs < 0 ? qsTr("unknown") : (panel.vehicleDataAgeMs / 1000).toFixed(1) + "s ago")
+                    width: parent.width; wrapMode: Text.Wrap }
+        QGCLabel { text: qsTr("Control samples to Vehicle: %1 (FC receipt unconfirmed)").arg(panel.streamReady() ? qsTr("recent") : qsTr("stopped")); width: parent.width; wrapMode: Text.Wrap }
 
         Row {
             spacing: 12

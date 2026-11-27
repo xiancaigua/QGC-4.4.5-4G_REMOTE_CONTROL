@@ -17,12 +17,16 @@ Item {
     property bool commandPending: false
     property string resultText: qsTr("No command sent")
     property string commandName: ""
+    property real lastRequestedValue: NaN
+    property real heartbeatAgeMs: -1
+    property real vehicleDataAgeMs: -1
+    property bool commandLinkReady: false
     readonly property bool linkReady: !!vehicle && vehicle.px4Firmware &&
-                                       !vehicle.vehicleLinkManager.communicationLost
+                                       !vehicle.vehicleLinkManager.communicationLost && commandLinkReady
     readonly property int actuatorNumber: actuatorSelect.currentIndex + 1
 
     width: Math.max(0, Math.min(parent.width - 20, ScreenTools.defaultFontPixelWidth * 50))
-    height: expanded ? header.height + content.implicitHeight + 16 : header.height
+    height: expanded ? header.height + contentViewport.height + 16 : header.height
     x: Math.max(0, Math.min(Math.max(0, parent.width - width), requestedX))
     y: Math.max(0, Math.min(Math.max(0, parent.height - height), requestedY))
     z: QGroundControl.zOrderTopMost + 2
@@ -39,14 +43,15 @@ Item {
             resultText = qsTr("Command blocked: check link, range or pending ACK")
             return
         }
-        if (!vehicle.sendPayloadActuator(actuatorNumber, value)) {
-            resultText = qsTr("Vehicle rejected send request")
-            return
-        }
         commandName = qsTr("Actuator %1 %2").arg(actuatorNumber).arg(name)
         commandPending = true
-        resultText = qsTr("%1 sent; awaiting MAVLink ACK").arg(commandName)
-        ackTimeout.start()
+        resultText = qsTr("%1 queued; awaiting MAVLink ACK").arg(commandName)
+        if (!vehicle.sendPayloadActuator(actuatorNumber, value)) {
+            resetState(qsTr("Vehicle rejected send request"))
+            return
+        }
+        lastRequestedValue = value
+        if (commandPending) ackTimeout.start()
     }
 
     function resetState(message) {
@@ -55,8 +60,28 @@ Item {
         resultText = message
     }
 
-    onVehicleChanged: resetState(qsTr("Vehicle changed; command state cleared"))
+    onVehicleChanged: {
+        resetState(qsTr("Vehicle changed; command state cleared"))
+        lastRequestedValue = NaN
+        heartbeatAgeMs = -1
+        vehicleDataAgeMs = -1
+        commandLinkReady = false
+    }
     onLinkReadyChanged: if (!linkReady) resetState(qsTr("Vehicle link lost"))
+
+    Timer {
+        interval: 500
+        repeat: true
+        running: !!panel.vehicle
+        onTriggered: {
+            var now = Date.now()
+            var heartbeatTime = panel.vehicle.lastHeartbeatTimeMs()
+            var vehicleDataTime = panel.vehicle.lastVehicleMessageTimeMs()
+            panel.heartbeatAgeMs = heartbeatTime > 0 ? now - heartbeatTime : -1
+            panel.vehicleDataAgeMs = vehicleDataTime > 0 ? now - vehicleDataTime : -1
+            panel.commandLinkReady = panel.vehicle.joystickLinkReady()
+        }
+    }
 
     Connections {
         target: panel.vehicle
@@ -117,15 +142,30 @@ Item {
         }
     }
 
-    Column {
-        id: content
+    Flickable {
+        id: contentViewport
         visible: panel.expanded
         x: 8
         y: header.height + 4
         width: parent.width - 16
+        height: Math.min(content.implicitHeight, ScreenTools.defaultFontPixelHeight * 22)
+        contentWidth: width
+        contentHeight: content.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+
+      Column {
+        id: content
+        width: contentViewport.width
         spacing: 5
 
         QGCLabel { text: qsTr("PX4 Actuator Set 1 output") }
+        QGCLabel { text: qsTr("Actuator number is a PX4 function, not physical AUX/MAIN pin number. Verify output 5 mapping first."); width: parent.width; wrapMode: Text.Wrap }
+        QGCLabel { text: qsTr("Vehicle: %1; heartbeat: %2; data: %3")
+                         .arg(panel.vehicle ? qsTr("connected") : qsTr("disconnected"))
+                         .arg(panel.heartbeatAgeMs < 0 ? qsTr("unknown") : (panel.heartbeatAgeMs / 1000).toFixed(1) + "s ago")
+                         .arg(panel.vehicleDataAgeMs < 0 ? qsTr("unknown") : (panel.vehicleDataAgeMs / 1000).toFixed(1) + "s ago")
+                    width: parent.width; wrapMode: Text.Wrap }
         Row {
             spacing: 8
             QGCLabel { text: qsTr("Actuator") }
@@ -147,6 +187,7 @@ Item {
             QGCTextField { id: openValue; width: ScreenTools.defaultFontPixelWidth * 8; placeholderText: qsTr("value") }
             QGCButton {
                 text: qsTr("Send OPEN")
+                focusPolicy: Qt.NoFocus
                 enabled: panel.linkReady && !panel.commandPending && !cooldown.running &&
                          isFinite(panel.parseActuatorValue(openValue.text))
                 onClicked: panel.sendValue(panel.parseActuatorValue(openValue.text), qsTr("OPEN"))
@@ -158,6 +199,7 @@ Item {
             QGCTextField { id: closeValue; width: ScreenTools.defaultFontPixelWidth * 8; placeholderText: qsTr("value") }
             QGCButton {
                 text: qsTr("Send CLOSE")
+                focusPolicy: Qt.NoFocus
                 enabled: panel.linkReady && !panel.commandPending && !cooldown.running &&
                          isFinite(panel.parseActuatorValue(closeValue.text))
                 onClicked: panel.sendValue(panel.parseActuatorValue(closeValue.text), qsTr("CLOSE"))
@@ -169,12 +211,15 @@ Item {
             QGCTextField { id: customValue; width: ScreenTools.defaultFontPixelWidth * 8; placeholderText: qsTr("value") }
             QGCButton {
                 text: qsTr("Send")
+                focusPolicy: Qt.NoFocus
                 enabled: panel.linkReady && !panel.commandPending && !cooldown.running &&
                          isFinite(panel.parseActuatorValue(customValue.text))
                 onClicked: panel.sendValue(panel.parseActuatorValue(customValue.text), qsTr("Custom"))
             }
         }
+        QGCLabel { text: qsTr("Last requested value: %1 (actual position unknown)").arg(isNaN(panel.lastRequestedValue) ? qsTr("none") : panel.lastRequestedValue.toFixed(2)); width: parent.width; wrapMode: Text.Wrap }
         QGCLabel { text: panel.resultText; width: parent.width; wrapMode: Text.Wrap }
         QGCLabel { text: qsTr("MAVLink ACK does not prove mechanical travel. Test without propellers."); width: parent.width; wrapMode: Text.Wrap }
+      }
     }
 }

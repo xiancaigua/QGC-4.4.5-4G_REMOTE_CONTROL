@@ -1,6 +1,5 @@
 import QtQuick                  2.12
 import QtQuick.Layouts          1.12
-import QtQuick.Dialogs          1.3
 
 import QGroundControl           1.0
 import QGroundControl.Controls  1.0
@@ -15,20 +14,17 @@ Item {
     property bool expanded: false
     property real requestedX: parent.width - width - 20
     property real requestedY: keyboardPanel ? keyboardPanel.y + keyboardPanel.height + 8 : ScreenTools.defaultFontPixelHeight * 8
+    property real heartbeatAgeMs: -1
+    property real vehicleDataAgeMs: -1
     property var modeFact: vehicle && vehicle.parameterManager.parametersReady &&
                            vehicle.parameterManager.parameterExists(-1, "COM_RC_IN_MODE") ?
                            vehicle.parameterManager.getParameter(-1, "COM_RC_IN_MODE") : null
-    property int pendingMode: -1
-    property int observedMode: -1
-    property bool awaitingReadback: false
-    property string status: qsTr("No switch requested")
-
     readonly property bool linkReady: !!vehicle && vehicle.px4Firmware &&
-                                       !vehicle.vehicleLinkManager.communicationLost
-    // Ground trial only until source handoff has been validated in SITL and on a bench.
-    readonly property bool switchReady: linkReady && !vehicle.armed
+                                       !vehicle.vehicleLinkManager.communicationLost &&
+                                       heartbeatAgeMs >= 0 && heartbeatAgeMs < 3500 &&
+                                       vehicleDataAgeMs >= 0 && vehicleDataAgeMs < 3500
     readonly property bool rcReported: linkReady && vehicle.rcRSSI > 0 && vehicle.rcRSSI < 255
-    readonly property int selectedMode: observedMode
+    readonly property int selectedMode: modeFact ? Number(modeFact.rawValue) : -1
 
     width: Math.max(0, Math.min(parent.width - 20, ScreenTools.defaultFontPixelWidth * 52))
     height: expanded ? header.height + contentViewport.height + 12 : header.height
@@ -39,128 +35,38 @@ Item {
 
     function sourceName(mode) {
         if (mode === 0) return qsTr("RC only")
-        if (mode === 1) return qsTr("4G / MAVLink only")
-        if (mode >= 2) return qsTr("Other mode (%1)").arg(mode)
+        if (mode === 1) return qsTr("MAVLink joystick only")
+        if (mode === 2) return qsTr("RC / MAVLink fallback")
+        if (mode === 3) return qsTr("First valid source")
+        if (mode === 4) return qsTr("Manual input disabled")
+        if (mode > 4) return qsTr("Other mode (%1)").arg(mode)
         return qsTr("Unknown")
     }
 
-    function cancelSwitch(message) {
-        pendingMode = -1
-        awaitingReadback = false
-        prepareTimer.stop()
-        readbackTimer.stop()
-        timeoutTimer.stop()
-        status = message
-    }
-
-    function beginSwitch(mode) {
-        if (pendingMode !== -1 || !switchReady || !modeFact) {
-            status = qsTr("Switch blocked: check link, parameter and disarmed state")
-            return
-        }
-        if (selectedMode === mode) {
-            status = qsTr("Parameter already selects %1; actual input unverified").arg(sourceName(mode))
-            return
-        }
-        if (mode === 0) {
-            if (!rcReported) {
-                status = qsTr("RC signal not reported; switch blocked")
-                return
-            }
-            writeMode(0)
-        } else {
-            if (!keyboardPanel || !keyboardPanel.prepareForSourceSwitch()) {
-                status = qsTr("Keyboard stream could not start")
-                return
-            }
-            status = qsTr("Waiting for keyboard MANUAL_CONTROL stream")
-            prepareTimer.start()
-        }
-    }
-
-    function writeMode(mode) {
-        if (!switchReady || !modeFact) {
-            cancelSwitch(qsTr("Switch stopped: link, parameter or disarmed state changed"))
-            return
-        }
-        pendingMode = mode
-        awaitingReadback = false
-        status = qsTr("Writing COM_RC_IN_MODE=%1").arg(mode)
-        modeFact.rawValue = mode
-        readbackTimer.start()
-        timeoutTimer.start()
-    }
-
     onVehicleChanged: {
-        observedMode = -1
-        cancelSwitch(qsTr("Vehicle changed; switch state cleared"))
+        heartbeatAgeMs = -1
+        vehicleDataAgeMs = -1
     }
-    onModeFactChanged: if (modeFact && pendingMode < 0) observedMode = Number(modeFact.rawValue)
-    onLinkReadyChanged: if (!linkReady) cancelSwitch(qsTr("Link lost; switch result unknown"))
-    onSwitchReadyChanged: if (!switchReady && pendingMode >= 0) cancelSwitch(qsTr("Vehicle armed or link changed; switch result unknown"))
+
+    Timer {
+        interval: 500
+        repeat: true
+        running: !!panel.vehicle
+        onTriggered: {
+            var now = Date.now()
+            var heartbeatTime = panel.vehicle.lastHeartbeatTimeMs()
+            var vehicleDataTime = panel.vehicle.lastVehicleMessageTimeMs()
+            panel.heartbeatAgeMs = heartbeatTime > 0 ? now - heartbeatTime : -1
+            panel.vehicleDataAgeMs = vehicleDataTime > 0 ? now - vehicleDataTime : -1
+        }
+    }
+
     onExpandedChanged: if (expanded && linkReady && vehicle.parameterManager.parametersReady) {
         var names = ["COM_RC_IN_MODE", "COM_DL_LOSS_T", "NAV_DLL_ACT", "COM_FAIL_ACT_T",
                      "COM_DLL_EXCEPT", "COM_RC_LOSS_T", "NAV_RCL_ACT", "COM_RCL_EXCEPT"]
         for (var i = 0; i < names.length; ++i)
             if (vehicle.parameterManager.parameterExists(-1, names[i]))
                 vehicle.parameterManager.refreshParameter(-1, names[i])
-    }
-
-    Timer {
-        id: prepareTimer
-        interval: 250
-        onTriggered: {
-            if (!panel.keyboardPanel || !panel.keyboardPanel.streamReady()) {
-                panel.cancelSwitch(qsTr("No recent keyboard sample; switch blocked"))
-                return
-            }
-            panel.writeMode(1)
-        }
-    }
-
-    Timer {
-        id: readbackTimer
-        interval: 500
-        repeat: true
-        onTriggered: {
-            if (panel.pendingMode < 0 || !panel.linkReady) {
-                stop()
-            } else if (!panel.vehicle.parameterManager.pendingWrites) {
-                panel.awaitingReadback = true
-                panel.vehicle.parameterManager.refreshParameter(-1, "COM_RC_IN_MODE")
-                stop()
-            }
-        }
-    }
-
-    Timer {
-        id: timeoutTimer
-        interval: 6000
-        onTriggered: panel.cancelSwitch(qsTr("No parameter readback; actual source unknown"))
-    }
-
-    Connections {
-        target: panel.vehicle ? panel.vehicle.parameterManager : null
-        onParameterValueReceived: {
-            if (name !== "COM_RC_IN_MODE" || !panel.modeFact ||
-                    componentId !== panel.modeFact.componentId) return
-            panel.observedMode = Number(value)
-            if (!panel.awaitingReadback || panel.pendingMode < 0) return
-            var requested = panel.pendingMode
-            panel.cancelSwitch(Number(value) === requested ?
-                    qsTr("Parameter read back: %1. Active input still unverified").arg(panel.sourceName(requested)) :
-                    qsTr("Readback differs; switch failed or was overridden"))
-            if (requested === 0 && Number(value) === 0 && panel.keyboardPanel)
-                panel.keyboardPanel.stopControl()
-        }
-    }
-
-    MessageDialog {
-        id: rcTo4gConfirm
-        title: qsTr("Transfer control to 4G")
-        text: qsTr("RC signal is present. Confirm the RC operator agrees to transfer control. PX4 will ignore RC sticks while COM_RC_IN_MODE=1. Continue?")
-        standardButtons: StandardButton.Yes | StandardButton.No
-        onYes: panel.beginSwitch(1)
     }
 
     QGCPalette { id: pal; colorGroupEnabled: true }
@@ -191,8 +97,8 @@ Item {
             anchors.fill: parent
             anchors.leftMargin: 8
             anchors.rightMargin: 8
-            QGCLabel { text: qsTr("Flight Control Source"); Layout.fillWidth: true }
-            QGCLabel { text: panel.pendingMode >= 0 ? qsTr("Switching") : panel.sourceName(panel.selectedMode) }
+            QGCLabel { text: qsTr("Control & Link Status"); Layout.fillWidth: true }
+            QGCLabel { text: panel.sourceName(panel.selectedMode) }
             QGCButton { text: panel.expanded ? "−" : "+"; onClicked: panel.expanded = !panel.expanded }
         }
     }
@@ -215,26 +121,16 @@ Item {
         spacing: 4
 
         QGCLabel { text: qsTr("RC signal: %1").arg(panel.rcReported ? qsTr("reported (%1%)").arg(panel.vehicle.rcRSSI) : qsTr("invalid or unknown")) }
-        QGCLabel { text: qsTr("MAVLink: %1").arg(panel.linkReady ? qsTr("connected") : qsTr("unavailable")) }
+        QGCLabel { text: qsTr("Vehicle: %1").arg(panel.vehicle ? qsTr("connected") : qsTr("disconnected")) }
+        QGCLabel { text: qsTr("MAVLink: %1").arg(panel.linkReady ? qsTr("recent vehicle data") : qsTr("stale or unavailable")) }
+        QGCLabel { text: qsTr("Last HEARTBEAT: %1").arg(panel.heartbeatAgeMs < 0 ? qsTr("unknown") : (panel.heartbeatAgeMs / 1000).toFixed(1) + "s ago") }
+        QGCLabel { text: qsTr("Last vehicle data: %1").arg(panel.vehicleDataAgeMs < 0 ? qsTr("unknown") : (panel.vehicleDataAgeMs / 1000).toFixed(1) + "s ago") }
+        QGCLabel { text: qsTr("Local receive time: %1").arg(panel.vehicleDataAgeMs < 0 ? qsTr("unknown") : new Date(panel.vehicle.lastVehicleMessageTimeMs()).toLocaleTimeString()) }
         QGCLabel { text: qsTr("Keyboard stream: %1").arg(panel.keyboardPanel && panel.keyboardPanel.streamReady() ? qsTr("recent samples") : qsTr("not ready")) }
-        QGCLabel { text: qsTr("Source switching is limited to disarmed ground trials."); width: parent.width; wrapMode: Text.Wrap }
-        Row {
-            spacing: 6
-            QGCButton {
-                text: qsTr("RC Control")
-                enabled: panel.switchReady && !!panel.modeFact && panel.pendingMode < 0 && panel.rcReported
-                onClicked: panel.beginSwitch(0)
-            }
-            QGCButton {
-                text: qsTr("4G Control")
-                enabled: panel.switchReady && !!panel.modeFact && panel.pendingMode < 0 && panel.keyboardPanel && panel.keyboardPanel.canControl
-                onClicked: panel.rcReported ? rcTo4gConfirm.open() : panel.beginSwitch(1)
-            }
-        }
-        QGCLabel { text: qsTr("Last FC-reported COM_RC_IN_MODE: %1").arg(panel.selectedMode); wrapMode: Text.Wrap; width: parent.width }
-        QGCLabel { text: panel.status; wrapMode: Text.Wrap; width: parent.width }
+        QGCLabel { text: qsTr("COM_RC_IN_MODE: %1").arg(panel.sourceName(panel.selectedMode)); wrapMode: Text.Wrap; width: parent.width }
+        QGCLabel { text: qsTr("Control source is read only here. Keyboard Enable only starts QGC output; it does not change PX4 input selection."); width: parent.width; wrapMode: Text.Wrap }
         QGCLabel {
-            text: qsTr("Source selection is not active-stick feedback. Verify in SITL or on a propeller-free bench.")
+            text: qsTr("RC RSSI and parameter value do not prove which stick input PX4 uses.")
             wrapMode: Text.Wrap; width: parent.width
         }
 

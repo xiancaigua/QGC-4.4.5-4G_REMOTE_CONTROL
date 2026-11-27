@@ -5,6 +5,7 @@ QGC Payload Control Panel 使用现有 Vehicle 命令链路发送 `MAV_CMD_DO_SE
 ## 无桨台架配置步骤
 
 1. 在当前机体的 QGC **Vehicle Setup → Actuators** 中核对电机输出映射，选取未分配给电机和关键控制面的空闲 AUX/PWM 输出。不要改动现有电机映射。
+   用户称舵机当前接在“第五路输出”，但尚未核实是 AUX5 还是 MAIN5；该物理序号不能直接推断为面板中的 Actuator 5。
 2. 将该空闲输出的 Function 设置为 **Peripheral via Actuator Set 1**（对应面板 Actuator 1）；更多舵机分别选 Set 2–6。核对同一定时器组内各通道的 PWM 更新频率要求，避免影响电机/ESC。
 3. 舵机信号线接所选 PWM 信号脚，地线共地。使用符合舵机电流需求的独立或经核验的供电；不要假设飞控 PWM 信号针脚同时提供足够舵机电源。
 4. 在 Actuators 中设置并核对 PWM 最小、最大、停止/失效输出和舵机方向。先断开桨叶，在低风险位置以小步幅试验；记录实测 OPEN 与 CLOSE 对应的归一化值，再填入面板。界面不预设 -1/+1。

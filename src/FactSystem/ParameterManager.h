@@ -97,8 +97,6 @@ public:
     static FactMetaData::ValueType_t    mavTypeToFactType(MAV_PARAM_TYPE mavType);
 
 signals:
-    /// An actual PARAM_VALUE was received from the vehicle (not a local Fact edit).
-    void parameterValueReceived(int componentId, const QString& name, const QVariant& value);
     void parametersReadyChanged     (bool parametersReady);
     void missingParametersChanged   (bool missingParameters);
     void loadProgressChanged        (float value);

@@ -639,6 +639,10 @@ void Vehicle::_mavlinkMessageReceived(LinkInterface* link, mavlink_message_t mes
         }
     }
 
+    if (message.sysid == _id && message.msgid != MAVLINK_MSG_ID_RADIO_STATUS) {
+        _lastVehicleMessageTimeMs = QDateTime::currentMSecsSinceEpoch();
+    }
+
     // We give the link manager first whack since it it reponsible for adding new links
     _vehicleLinkManager->mavlinkMessageReceived(link, message);
 
@@ -1764,6 +1768,8 @@ void Vehicle::_handleHeartbeat(mavlink_message_t& message)
     if (message.compid != _defaultComponentId) {
         return;
     }
+
+    _lastHeartbeatTimeMs = QDateTime::currentMSecsSinceEpoch();
 
     mavlink_heartbeat_t heartbeat;
 
@@ -3061,7 +3067,8 @@ void Vehicle::sendCommand(int compId, int command, bool showError, double param1
 
 bool Vehicle::sendPayloadActuator(int actuatorNumber, double value)
 {
-    if (!px4Firmware() || actuatorNumber < 1 || actuatorNumber > 6 ||
+    if (!px4Firmware() || _defaultComponentId == MAV_COMP_ID_ALL ||
+            actuatorNumber < 1 || actuatorNumber > 6 ||
             !std::isfinite(value) || value < -1.0 || value > 1.0 ||
             !joystickLinkReady() ||
             isMavCommandPending(_defaultComponentId, MAV_CMD_DO_SET_ACTUATOR)) {
@@ -3082,8 +3089,11 @@ bool Vehicle::sendPayloadActuator(int actuatorNumber, double value)
 bool Vehicle::joystickLinkReady() const
 {
     SharedLinkInterfacePtr link = _vehicleLinkManager->primaryLink().lock();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
     return link && !link->linkConfiguration()->isHighLatency() &&
-           !_vehicleLinkManager->communicationLost();
+           !_vehicleLinkManager->communicationLost() &&
+           _lastVehicleMessageTimeMs > 0 && now >= _lastVehicleMessageTimeMs && now - _lastVehicleMessageTimeMs < 3500 &&
+           _lastHeartbeatTimeMs > 0 && now >= _lastHeartbeatTimeMs && now - _lastHeartbeatTimeMs < 3500;
 }
 
 void Vehicle::sendMavCommandWithHandler(const MavCmdAckHandlerInfo_t* ackHandlerInfo, int compId, MAV_CMD command, float param1, float param2, float param3, float param4, float param5, float param6, float param7)

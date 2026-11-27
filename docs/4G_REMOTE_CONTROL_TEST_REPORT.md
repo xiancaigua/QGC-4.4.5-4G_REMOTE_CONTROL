@@ -44,3 +44,18 @@
 - Debug 版 `--unittest --no-windows-assert-ui` 全套运行**未通过**：日志位于 `D:\ROS2Android\QGC_modification\build-QGC4.4.5-debug\unit-test.log`。`FactSystemTestPX4`（6/6）、`SendMavCommandWithSignallingTest`（4/4）、`SendMavCommandWithHandlerTest`（5/5）、`RequestMessageTest`（5/5）通过。缓存、链路管理、FTP、任务及参数等测试出现失败；随后 `CameraSectionTest::_testScanForMultipleItems()` 在 `MissionCommandUIInfo::rawName()` 路径发生 `0xc0000005` 崩溃，全套运行退出码 1。不能据此认定这些失败是本次修改导致或是既有问题，需要独立基线复核。
 - 图形桌面当时无法把 QGC 窗口置前并投递自动点击；因此未补得控制源 `PARAM_SET`/回读、舵机 `COMMAND_LONG(187)`/ACK 的新端到端证据。这两项仍为**未验证**。
 - 未运行 PX4 1.16 SITL、HyperLTE、G20 或真实飞机测试。当前构建成功不代表控制权切换、失联返航或舵机实际输出安全可用。
+
+## 2026-11-27 当前范围变更与复测
+
+用户明确禁止修改 PX4 源码和飞控参数；QGC 本阶段不再提供 `COM_RC_IN_MODE` 切换按钮。`FlightControlSourcePanel.qml` 已改为只读状态面板。代码检查未发现该面板写入参数的路径；此项仍需在本地模拟端点观察无 `PARAM_SET` 才能补足运行证据。
+
+| 项目 | 本轮结果 |
+| --- | --- |
+| 仓库基线 | `feature/4g-control-payload`，开始时工作区干净；保留先前键盘与载荷实现。 |
+| QML 静态检查 | 三个面板 `qmllint` 退出码 0；`git diff --check` 无空白错误。 |
+| Debug 构建 | Qt 5.15.2、MSVC v142、JOM 独立目录构建退出码 0。第一次增量构建因旧 PCH 中的版本宏不一致失败；仅更新依赖头文件时间戳后重建 PCH，最终构建通过，没有改动该头文件内容。 |
+| Release 构建 | `D:\ROS2Android\QGC_modification\build-QGC4.4.5-current\staging\QGroundControl.exe` 已生成；独立目录 Release 构建及最后增量复编退出码 0。旧版 QGC 窗口仍运行，未覆盖其原可执行文件。 |
+| 新版启动、截图、模拟端点联合测试 | 等待关闭正在运行的旧版 QGC 以释放单实例锁；当前**未验证**。 |
+| PX4 1.16 SITL、HyperLTE、G20、RTK、真实舵机 | **未验证**；未修改飞控固件或参数，也未进行真实飞行。 |
+
+此前全套 Debug 单元测试失败及崩溃记录仍有效，不能把本轮重编通过视为单元测试通过。键盘与舵机同时发送、ACK、断链后停发、第五路输出的实际 AUX/MAIN 映射和机械开合，均需后续独立证据。

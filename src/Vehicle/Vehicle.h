@@ -772,6 +772,9 @@ public:
     /// Returns false if the value, link, or command state is not safe to send.
     Q_INVOKABLE bool sendPayloadActuator(int actuatorNumber, double value);
     Q_INVOKABLE bool joystickLinkReady() const;
+    /// Local receipt timestamps for UI diagnostics. Zero means no sample received yet.
+    Q_INVOKABLE qint64 lastVehicleMessageTimeMs() const { return _lastVehicleMessageTimeMs; }
+    Q_INVOKABLE qint64 lastHeartbeatTimeMs() const { return _lastHeartbeatTimeMs; }
 
     typedef enum {
         MavCmdResultCommandResultOnly,          ///< commandResult specifies full success/fail info
@@ -1257,6 +1260,8 @@ private:
     uint8_t             _messageSeq = 0;
     uint8_t             _compID = 0;
     bool                _heardFrom = false;
+    qint64              _lastVehicleMessageTimeMs = 0;
+    qint64              _lastHeartbeatTimeMs = 0;
 
     bool                _isROIEnabled   = false;
     Joystick*           _activeJoystick = nullptr;

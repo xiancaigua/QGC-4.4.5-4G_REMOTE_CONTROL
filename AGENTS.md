@@ -1,5 +1,11 @@
 # Agent handoff
 
+## 2026-11-27 current scope
+
+The user fixed PX4 at v1.16.0 and explicitly prohibits any PX4 source, firmware, or flight-controller parameter changes by this agent. HyperLTE is reported as TELEM1, MAVLink 2, `MAV_0_CONFIG=101`, `SER_TEL1_BAUD=57600`, TCP Client; these are user-reported and have not been read back from this airframe. The servo is reportedly on physical output 5, but AUX5 versus MAIN5 and its Actuator Set mapping remain unknown. Read `docs/QGC_4G_CONTROL_CURRENT_STAGE_DESIGN.md` and `docs/agent-handoff/REMOTE_CONTROL_2026_11_27.md` before further work.
+
+The current `FlightControlSourcePanel.qml` is read-only. It does not write `COM_RC_IN_MODE`. Keyboard Enable only starts QGC `MANUAL_CONTROL`; it does not select PX4's active input. Do not reintroduce source switching without a reviewed design and SITL/propeller-free bench evidence. The 2026-11-26 notes below describe an earlier switching prototype and are superseded on this point. Do not push new changes to GitHub without a new user request; the previous upload authorized the prior commit only.
+
 ## 2026-11-26 development phase
 
 The active local branch is `feature/4g-control-payload`, based on the keyboard branch. It targets PX4 **1.16.0** and adds `FlightControlSourcePanel.qml`, `PayloadControlPanel.qml`, a read-only failsafe check, `Vehicle::sendPayloadActuator()`, and `ParameterManager::parameterValueReceived`. Read `docs/agent-handoff/REMOTE_CONTROL_2026_11_26.md` and `docs/4G_REMOTE_CONTROL_TEST_REPORT.md` before further edits. The user authorized upload of this development branch on 2026-11-27; do not force-push or replace the diverged `main` branch. The Windows Release executable builds and starts, but RC/4G switching, actuator ACK, PX4 SITL, HyperLTE and real RC behavior have **not** passed end-to-end testing. The 2026-11-27 full Debug unit suite failed and crashed; see the test report.
