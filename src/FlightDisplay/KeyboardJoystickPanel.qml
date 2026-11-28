@@ -86,7 +86,9 @@ FocusScope {
         heartbeatAgeMs = -1
         vehicleDataAgeMs = -1
     }
-    onCanControlChanged: if (!canControl) clearKeys()
+    // A lost link or a newly active physical/touch joystick invalidates this
+    // keyboard-control session. A reconnect requires an explicit new Enable.
+    onCanControlChanged: if (!canControl) stopControl()
     onVisibleChanged: {
         if (!visible) {
             clearKeys()

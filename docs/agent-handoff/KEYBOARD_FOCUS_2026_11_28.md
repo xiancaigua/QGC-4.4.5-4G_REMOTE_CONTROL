@@ -3,6 +3,7 @@
 ## Change
 
 - `src/FlightDisplay/KeyboardJoystickPanel.qml`: Keyboard Enabled is retained when the panel, QGC page, or window loses focus. Key states clear on focus loss. A 50 ms timer feeds the existing `Vehicle::virtualTabletJoystickValue()` path while the vehicle link is fresh and a physical joystick is not active, including when the Fly View is hidden. Re-entering Fly View or activating the QGC window restores keyboard focus without another Enable click.
+- A lost vehicle link, or activation of a physical/touch joystick, ends the keyboard-control session and clears throttle. Reconnection requires a fresh Enable so the previous throttle cannot be replayed.
 - For an armed vehicle, if focus remains lost for 15 seconds, the timer stops calling Vehicle. This deliberately hands loss handling to the aircraft's configured manual-input failsafe. It does not command Return or change PX4 parameters. The retained throttle is **not** a safe flight setpoint; no real flight use is authorized by this test.
 - `src/FlightDisplay/FlyView.qml`: removed the full-screen click trap that called `stopControl()` on ordinary UI clicks.
 - The panel distinguishes Keyboard ON/OFF, Focus ACTIVE/INACTIVE, Control Stream SENDING/STOPPED, and FC Receipt UNCONFIRMED. No standard MAVLink feedback in this implementation proves PX4 consumed a `MANUAL_CONTROL` sample, so the last label is intentionally never shown as CONFIRMED.
@@ -12,6 +13,7 @@
 
 - Qt 5.15.2 `qmllint` on the changed QML files: passed.
 - Release qmake/JOM build with MSVC v142: passed; executable `D:/ROS2Android/QGC_modification/build-QGC4.4.5-current/staging/QGroundControl.exe` launched on 2026-11-28.
+- After the link-loss reset correction, an independent Debug qmake/JOM build with MSVC v142 passed. The running Release executable predates this last correction; run the Release build script again after closing QGC before using that executable for testing.
 - Runtime UI inspection of the new build with real link present: four status labels rendered, Keyboard remained OFF. No control input was sent to the real aircraft.
 - Earlier local mock joint-control test on the preceding build captured neutral `MANUAL_CONTROL` at about 25 Hz and an independent actuator ACK. That capture does **not** verify this focus update.
 
