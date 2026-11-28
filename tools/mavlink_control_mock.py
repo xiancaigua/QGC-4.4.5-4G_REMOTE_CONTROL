@@ -6,6 +6,7 @@ This is not PX4 SITL and never drives a flight controller. Bind only to
 
 import json
 import math
+import argparse
 import socket
 import struct
 import time
@@ -74,6 +75,11 @@ def log(stream, kind, **fields):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rc-input-mode", type=int, choices=(0, 1, 2, 3), default=0,
+                        help="Simulated COM_RC_IN_MODE value (default: RC only)")
+    args = parser.parse_args()
+    PARAMS["COM_RC_IN_MODE"] = (args.rc_input_mode, 6)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(ADDRESS)
     sock.settimeout(0.1)

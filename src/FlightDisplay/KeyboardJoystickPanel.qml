@@ -21,6 +21,7 @@ FocusScope {
     property real heartbeatAgeMs: -1
     property real vehicleDataAgeMs: -1
     property bool streamLinkReady: false
+    property double focusLostMs: 0
     property real requestedX: parent.width - width - 20
     property real requestedY: ScreenTools.defaultFontPixelHeight * 5
     property bool keyW: false
@@ -57,10 +58,11 @@ FocusScope {
         clearKeys()
         throttle = 0
         lastSentMs = 0
+        focusLostMs = 0
     }
 
     function streamReady() {
-        return controlEnabled && activeFocus && canControl && streamLinkReady && windowActive &&
+        return controlEnabled && canControl && streamLinkReady &&
                lastSentMs > 0 && Date.now() - lastSentMs < 200
     }
 
@@ -84,10 +86,30 @@ FocusScope {
         heartbeatAgeMs = -1
         vehicleDataAgeMs = -1
     }
-    onCanControlChanged: if (!canControl) stopControl()
-    onVisibleChanged: if (!visible) stopControl()
-    onActiveFocusChanged: if (!activeFocus) stopControl()
-    onWindowActiveChanged: if (!windowActive) stopControl()
+    onCanControlChanged: if (!canControl) clearKeys()
+    onVisibleChanged: {
+        if (!visible) {
+            clearKeys()
+            focusLostMs = Date.now()
+        } else if (controlEnabled && windowActive) {
+            forceActiveFocus()
+            if (activeFocus) focusLostMs = 0
+        }
+    }
+    onActiveFocusChanged: {
+        clearKeys()
+        focusLostMs = activeFocus ? 0 : Date.now()
+    }
+    onWindowActiveChanged: {
+        if (!windowActive) {
+            clearKeys()
+            focusLostMs = Date.now()
+        }
+        else if (controlEnabled && visible) {
+            forceActiveFocus()
+            if (activeFocus) focusLostMs = 0
+        }
+    }
     onControlEnabledChanged: {
         clearKeys()
         if (controlEnabled) {
@@ -122,12 +144,18 @@ FocusScope {
     }
 
     Timer {
-        interval: 40
+        interval: 50
         repeat: true
-        running: panel.controlEnabled && panel.activeFocus && panel.windowActive && panel.visible && panel.canControl
+        running: panel.controlEnabled && panel.canControl
         onTriggered: {
             if (!panel.vehicle || !panel.canControl || !panel.vehicle.joystickLinkReady()) {
-                panel.stopControl()
+                panel.clearKeys()
+                return
+            }
+            // An armed aircraft must not receive a held throttle forever after focus is lost.
+            // Stop the stream after a grace period so PX4 can apply its configured input-loss action.
+            if (panel.vehicle.armed && panel.focusLostMs > 0 && Date.now() - panel.focusLostMs > 15000) {
+                panel.lastSentMs = 0
                 return
             }
             var direction = (panel.keyW ? 1 : 0) - (panel.keyS ? 1 : 0)
@@ -177,7 +205,7 @@ FocusScope {
             anchors.rightMargin: 8
             spacing: 6
             QGCLabel { text: qsTr("Keyboard Joystick"); Layout.fillWidth: true }
-            QGCLabel { text: panel.controlEnabled ? qsTr("ON") : qsTr("OFF") }
+            QGCLabel { text: qsTr("Keyboard: %1").arg(panel.controlEnabled ? qsTr("ON") : qsTr("OFF")) }
             QGCButton {
                 text: panel.controlEnabled ? qsTr("Disable") : qsTr("Enable")
                 enabled: panel.controlEnabled || panel.canControl
@@ -208,6 +236,9 @@ FocusScope {
                   !panel.streamLinkReady ? qsTr("Waiting for recent vehicle heartbeat and data") :
                   panel.activeFocus && panel.controlEnabled ? qsTr("Keyboard focus active") : qsTr("Click Enable to capture keys")
         }
+        QGCLabel { text: qsTr("Focus: %1").arg(panel.activeFocus && panel.windowActive ? qsTr("ACTIVE") : qsTr("INACTIVE")) }
+        QGCLabel { text: qsTr("Control Stream: %1").arg(panel.streamReady() ? qsTr("SENDING") : qsTr("STOPPED")) }
+        QGCLabel { text: qsTr("FC Receipt: UNCONFIRMED (check PX4 manual_control_setpoint)") ; width: parent.width; wrapMode: Text.Wrap }
         QGCLabel { text: qsTr("Vehicle: %1; heartbeat: %2; data: %3")
                          .arg(panel.vehicle ? qsTr("connected") : qsTr("disconnected"))
                          .arg(panel.heartbeatAgeMs < 0 ? qsTr("unknown") : (panel.heartbeatAgeMs / 1000).toFixed(1) + "s ago")
