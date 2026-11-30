@@ -1,5 +1,9 @@
 # 测试报告
 
+## 2026-11-30 增补：真实 PX4 未解锁中立输入
+
+在用户确认无桨、机体固定且不再操作 QGC 窗口后，短时启用 Keyboard Joystick，未按控制键、未解锁。QGC 显示 4G 链路活动，电池仍为 0% Emergency。PX4 控制台读到 `manual_control_input` 与 `manual_control_setpoint` 的新样本，均为 `valid=True`、`data_source=2`、方向轴 0、油门最低。两次 `manual_control_setpoint` 时间戳从 `250208220313` 增至 `250223092567`，间隔约 14.87 秒；第二次采样距当前约 0.020 秒，期间已打开 MAVLink Console。随后点击 Disable，面板显示 Keyboard OFF、Control Stream STOPPED。详见 [真实飞控诊断记录](REAL_FC_READONLY_2026_11_30.md)。未测试非零轴、解锁、RC 共存或 4G 独立物理路径；以下早期“没有连接真实飞机”仅描述原测试阶段。
+
 ## 已执行
 
 | 项目 | 结果与证据 |
