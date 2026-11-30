@@ -9,8 +9,15 @@
 
 #include <QTime>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QLocale>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QQuaternion>
+#include <QThread>
+#include <QWaitCondition>
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -61,6 +68,74 @@
 #include "RemoteIDManager.h"
 
 QGC_LOGGING_CATEGORY(VehicleLog, "VehicleLog")
+
+// Disk writes stay off the 50 ms keyboard input path. The queue is drained
+// before the file is flushed and closed after Stop Recording.
+class KeyboardJoystickCsvWriter final : public QThread
+{
+public:
+    explicit KeyboardJoystickCsvWriter(const QString& path) : _path(path) {}
+
+    void enqueue(const QByteArray& row)
+    {
+        QMutexLocker lock(&_mutex);
+        if (!_stopping) {
+            _rows.enqueue(row);
+            _ready.wakeOne();
+        }
+    }
+
+    void requestStop()
+    {
+        QMutexLocker lock(&_mutex);
+        _stopping = true;
+        _ready.wakeOne();
+    }
+
+    quint64 writtenCount() const { return _writtenCount.load(); }
+    QString errorString() const { return _error; } // Read only after QThread::finished.
+
+protected:
+    void run() override
+    {
+        QFile file(_path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+            _error = file.errorString();
+            return;
+        }
+        static const QByteArray header("TimestampUTC,Roll,Pitch,Yaw,Throttle,X,Y,Z,R,MavlinkSeq\n");
+        if (file.write(header) != header.size()) {
+            _error = file.errorString();
+        }
+        while (_error.isEmpty()) {
+            QByteArray row;
+            {
+                QMutexLocker lock(&_mutex);
+                while (_rows.isEmpty() && !_stopping) {
+                    _ready.wait(&_mutex);
+                }
+                if (_rows.isEmpty()) break;
+                row = _rows.dequeue();
+            }
+            if (file.write(row) != row.size()) {
+                _error = file.errorString();
+                break;
+            }
+            ++_writtenCount;
+        }
+        if (!file.flush() && _error.isEmpty()) _error = file.errorString();
+        file.close();
+    }
+
+private:
+    const QString _path;
+    mutable QMutex _mutex;
+    QWaitCondition _ready;
+    QQueue<QByteArray> _rows;
+    bool _stopping = false;
+    std::atomic<quint64> _writtenCount{0};
+    QString _error;
+};
 
 #define UPDATE_TIMER 50
 #define DEFAULT_LAT  38.965767f
@@ -511,6 +586,13 @@ void Vehicle::_commonInit()
 Vehicle::~Vehicle()
 {
     qCDebug(VehicleLog) << "~Vehicle" << this;
+
+    if (_keyboardRecorder) {
+        _keyboardRecorder->requestStop();
+        _keyboardRecorder->wait();
+        delete _keyboardRecorder;
+        _keyboardRecorder = nullptr;
+    }
 
     delete _missionManager;
     _missionManager = nullptr;
@@ -1932,7 +2014,7 @@ void Vehicle::_handleRCChannels(mavlink_message_t& message)
 #pragma warning(pop, 0)
 #endif
 
-bool Vehicle::sendMessageOnLinkThreadSafe(LinkInterface* link, mavlink_message_t message)
+bool Vehicle::sendMessageOnLinkThreadSafe(LinkInterface* link, mavlink_message_t message, mavlink_message_t* sentMessage)
 {
     if (!link->isConnected()) {
         qCDebug(VehicleLog) << "sendMessageOnLinkThreadSafe" << link << "not connected!";
@@ -1941,6 +2023,7 @@ bool Vehicle::sendMessageOnLinkThreadSafe(LinkInterface* link, mavlink_message_t
 
     // Give the plugin a chance to adjust
     _firmwarePlugin->adjustOutgoingMavlinkMessageThreadSafe(this, link, &message);
+    if (sentMessage) *sentMessage = message;
 
     // Write message into buffer, prepending start sign
     uint8_t buffer[MAVLINK_MAX_PACKET_LEN];
@@ -2563,6 +2646,63 @@ void Vehicle::virtualTabletJoystickValue(double roll, double pitch, double yaw, 
                     static_cast<float>(thrust),
                     0);
     }
+}
+
+bool Vehicle::sendKeyboardJoystickValue(double roll, double pitch, double yaw, double thrust)
+{
+    return !_joystickEnabled && sendJoystickDataThreadSafe(
+                static_cast<float>(roll), static_cast<float>(pitch),
+                static_cast<float>(yaw), static_cast<float>(thrust), 0, true);
+}
+
+bool Vehicle::startKeyboardJoystickRecording(const QString& directory)
+{
+    if (_keyboardRecorder || !QDir(directory).exists()) return false;
+
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"));
+    const QDir folder(directory);
+    QString path;
+    for (int suffix = 0; suffix < 1000; ++suffix) {
+        const QString name = QStringLiteral("KeyboardJoystick_%1%2.csv").arg(
+                    stamp, suffix ? QStringLiteral("_%1").arg(suffix) : QString());
+        path = folder.absoluteFilePath(name);
+        QFile probe(path);
+        if (probe.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+            probe.close();
+            break;
+        }
+        if (suffix == 999) return false;
+    }
+
+    auto* writer = new KeyboardJoystickCsvWriter(path);
+    _keyboardRecorder = writer;
+    _keyboardRecordingFile = path;
+    _keyboardRecordedCountFinal = 0;
+    _keyboardRecordingStatus = QStringLiteral("RECORDING");
+    connect(writer, &QThread::finished, this, [this, writer] {
+        _keyboardRecordedCountFinal = writer->writtenCount();
+        _keyboardRecordingStatus = writer->errorString().isEmpty() ?
+                    QStringLiteral("SAVED") : QStringLiteral("ERROR: %1").arg(writer->errorString());
+        _keyboardRecorder = nullptr;
+        emit keyboardRecordingStatusChanged();
+        writer->deleteLater();
+    });
+    writer->start();
+    emit keyboardRecordingStatusChanged();
+    return true;
+}
+
+void Vehicle::stopKeyboardJoystickRecording()
+{
+    if (!_keyboardRecorder || _keyboardRecordingStatus != QStringLiteral("RECORDING")) return;
+    _keyboardRecordingStatus = QStringLiteral("SAVING");
+    _keyboardRecorder->requestStop();
+    emit keyboardRecordingStatusChanged();
+}
+
+quint64 Vehicle::keyboardRecordingCount() const
+{
+    return _keyboardRecorder ? _keyboardRecorder->writtenCount() : _keyboardRecordedCountFinal;
 }
 
 void Vehicle::_say(const QString& text)
@@ -4470,16 +4610,16 @@ void Vehicle::clearAllParamMapRC(void)
     }
 }
 
-void Vehicle::sendJoystickDataThreadSafe(float roll, float pitch, float yaw, float thrust, quint16 buttons)
+bool Vehicle::sendJoystickDataThreadSafe(float roll, float pitch, float yaw, float thrust, quint16 buttons, bool keyboardInput)
 {
     SharedLinkInterfacePtr sharedLink = vehicleLinkManager()->primaryLink().lock();
     if (!sharedLink) {
         qCDebug(VehicleLog)<< "sendJoystickDataThreadSafe: primary link gone!";
-        return;
+        return false;
     }
 
     if (sharedLink->linkConfiguration()->isHighLatency()) {
-        return;
+        return false;
     }
 
     mavlink_message_t message;
@@ -4503,7 +4643,22 @@ void Vehicle::sendJoystickDataThreadSafe(float roll, float pitch, float yaw, flo
                 static_cast<int16_t>(newYawCommand),
                 buttons,
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    sendMessageOnLinkThreadSafe(sharedLink.get(), message);
+    mavlink_message_t sentMessage;
+    const bool sent = sendMessageOnLinkThreadSafe(sharedLink.get(), message,
+                                                  keyboardInput ? &sentMessage : nullptr);
+    if (sent && keyboardInput && _keyboardRecorder &&
+            _keyboardRecordingStatus == QStringLiteral("RECORDING")) {
+        mavlink_manual_control_t control;
+        mavlink_msg_manual_control_decode(&sentMessage, &control);
+        const QByteArray row = QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10\n")
+                .arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs))
+                .arg(roll, 0, 'f', 5).arg(pitch, 0, 'f', 5)
+                .arg(yaw, 0, 'f', 5).arg(thrust, 0, 'f', 5)
+                .arg(control.x).arg(control.y).arg(control.z).arg(control.r)
+                .arg(sentMessage.seq).toUtf8();
+        _keyboardRecorder->enqueue(row);
+    }
+    return sent;
 }
 
 void Vehicle::triggerSimpleCamera()

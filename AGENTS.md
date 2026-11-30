@@ -1,5 +1,9 @@
 # Agent handoff
 
+## 2026-11-30 keyboard CSV and Windows Release
+
+See `docs/agent-handoff/KEYBOARD_CSV_AND_RELEASE_2026_11_30.md` and `docs/WINDOWS_RELEASE_DEPLOYMENT.md`. The local `QGC-4.4.5-4G-Release-Win64` folder and its executable are outside Git; reproduce them with `tools/windows/package-QGC4.4.5-release.ps1`. The user reported basic CSV recording, 4G motor response and servo motion; clean-PC deployment and combined safety tests remain unverified. Do not commit CSV logs, build outputs, credentials or the HyperLTE manual. Do not infer PX4 receipt solely from a CSV row.
+
 ## 2026-11-27 current scope
 
 The user fixed PX4 at v1.16.0 and explicitly prohibits any PX4 source, firmware, or flight-controller parameter changes by this agent. HyperLTE is reported as TELEM1, MAVLink 2, `MAV_0_CONFIG=101`, `SER_TEL1_BAUD=57600`, TCP Client; these are user-reported and have not been read back from this airframe. The servo is reportedly on physical output 5, but AUX5 versus MAIN5 and its Actuator Set mapping remain unknown. Read `docs/QGC_4G_CONTROL_CURRENT_STAGE_DESIGN.md` and `docs/agent-handoff/REMOTE_CONTROL_2026_11_27.md` before further work.

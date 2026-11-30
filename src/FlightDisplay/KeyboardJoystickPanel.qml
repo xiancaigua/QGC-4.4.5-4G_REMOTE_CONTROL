@@ -13,6 +13,9 @@ FocusScope {
     property var vehicle: QGroundControl.multiVehicleManager.activeVehicle
     property bool expanded: false
     property bool controlEnabled: false
+    property var recordingVehicle: null
+    property int recordedCount: 0
+    property string recordingNotice: ""
     property real sensitivity: 0.6
     property real throttleRate: 0.35 // Full throttle travel per second
     property real throttle: 0
@@ -81,6 +84,9 @@ FocusScope {
     }
 
     onVehicleChanged: {
+        if (recordingVehicle && recordingVehicle !== vehicle) recordingVehicle.stopKeyboardJoystickRecording()
+        recordingVehicle = null
+        recordedCount = 0
         stopControl()
         streamLinkReady = false
         heartbeatAgeMs = -1
@@ -142,6 +148,7 @@ FocusScope {
             panel.heartbeatAgeMs = heartbeatTime > 0 ? now - heartbeatTime : -1
             panel.vehicleDataAgeMs = vehicleDataTime > 0 ? now - vehicleDataTime : -1
             panel.streamLinkReady = panel.vehicle.joystickLinkReady()
+            panel.recordedCount = panel.vehicle.keyboardRecordingCount()
         }
     }
 
@@ -162,8 +169,25 @@ FocusScope {
             }
             var direction = (panel.keyW ? 1 : 0) - (panel.keyS ? 1 : 0)
             panel.throttle = Math.max(0, Math.min(1, panel.throttle + direction * panel.throttleRate * interval / 1000))
-            panel.vehicle.virtualTabletJoystickValue(panel.roll, panel.pitch, panel.yaw, panel.throttle)
-            panel.lastSentMs = Date.now()
+            if (panel.vehicle.sendKeyboardJoystickValue(panel.roll, panel.pitch, panel.yaw, panel.throttle))
+                panel.lastSentMs = Date.now()
+        }
+    }
+
+    QGCFileDialog {
+        id: recordingFolderDialog
+        title: qsTr("Choose local CSV folder")
+        folder: "D:/ROS2Android/QGC_modification"
+        selectFolder: true
+        onAcceptedForLoad: {
+            if (panel.vehicle && panel.vehicle.startKeyboardJoystickRecording(file)) {
+                panel.recordingVehicle = panel.vehicle
+                panel.recordedCount = 0
+                panel.recordingNotice = ""
+            } else {
+                panel.recordingNotice = qsTr("Could not create CSV in the selected folder")
+            }
+            close()
         }
     }
 
@@ -247,6 +271,28 @@ FocusScope {
                          .arg(panel.vehicleDataAgeMs < 0 ? qsTr("unknown") : (panel.vehicleDataAgeMs / 1000).toFixed(1) + "s ago")
                     width: parent.width; wrapMode: Text.Wrap }
         QGCLabel { text: qsTr("Control samples to Vehicle: %1 (FC receipt unconfirmed)").arg(panel.streamReady() ? qsTr("recent") : qsTr("stopped")); width: parent.width; wrapMode: Text.Wrap }
+        Row {
+            spacing: 8
+            QGCButton {
+                text: panel.vehicle && panel.vehicle.keyboardRecordingStatus === "RECORDING" ?
+                          qsTr("Stop Recording") : qsTr("Record")
+                enabled: !!panel.vehicle && panel.vehicle.keyboardRecordingStatus !== "SAVING"
+                onClicked: {
+                    if (panel.vehicle.keyboardRecordingStatus === "RECORDING") {
+                        panel.vehicle.stopKeyboardJoystickRecording()
+                    } else {
+                        recordingFolderDialog.openForLoad()
+                    }
+                }
+            }
+            QGCLabel {
+                text: qsTr("Recording: %1; rows: %2")
+                        .arg(panel.vehicle ? panel.vehicle.keyboardRecordingStatus : qsTr("OFF"))
+                        .arg(panel.recordedCount)
+            }
+        }
+        QGCLabel { text: panel.recordingNotice; visible: !!text; width: parent.width; wrapMode: Text.Wrap }
+        QGCLabel { text: qsTr("CSV: %1").arg(panel.vehicle && panel.vehicle.keyboardRecordingFile ? panel.vehicle.keyboardRecordingFile : qsTr("none")); width: parent.width; wrapMode: Text.Wrap }
 
         Row {
             spacing: 12

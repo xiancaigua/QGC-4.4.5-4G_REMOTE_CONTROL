@@ -79,6 +79,7 @@ class InitialConnectStateMachine;
 class Autotune;
 class RemoteIDManager;
 class GimbalController;
+class KeyboardJoystickCsvWriter;
 
 namespace events {
 namespace parser {
@@ -181,6 +182,8 @@ public:
     Q_PROPERTY(int                  messageCount                READ messageCount                                                   NOTIFY messageCountChanged)
     Q_PROPERTY(QString              formattedMessages           READ formattedMessages                                              NOTIFY formattedMessagesChanged)
     Q_PROPERTY(bool                 joystickEnabled             READ joystickEnabled            WRITE setJoystickEnabled            NOTIFY joystickEnabledChanged)
+    Q_PROPERTY(QString              keyboardRecordingStatus     READ keyboardRecordingStatus                                    NOTIFY keyboardRecordingStatusChanged)
+    Q_PROPERTY(QString              keyboardRecordingFile       READ keyboardRecordingFile                                      NOTIFY keyboardRecordingStatusChanged)
     Q_PROPERTY(int                  flowImageIndex              READ flowImageIndex                                                 NOTIFY flowImageIndexChanged)
     Q_PROPERTY(int                  rcRSSI                      READ rcRSSI                                                         NOTIFY rcRSSIChanged)
     Q_PROPERTY(bool                 px4Firmware                 READ px4Firmware                                                    NOTIFY firmwareTypeChanged)
@@ -350,6 +353,12 @@ public:
     Q_INVOKABLE void resetErrorLevelMessages();
 
     Q_INVOKABLE void virtualTabletJoystickValue(double roll, double pitch, double yaw, double thrust);
+    Q_INVOKABLE bool sendKeyboardJoystickValue(double roll, double pitch, double yaw, double thrust);
+    Q_INVOKABLE bool startKeyboardJoystickRecording(const QString& directory);
+    Q_INVOKABLE void stopKeyboardJoystickRecording();
+    Q_INVOKABLE quint64 keyboardRecordingCount() const;
+    QString keyboardRecordingStatus() const { return _keyboardRecordingStatus; }
+    QString keyboardRecordingFile() const { return _keyboardRecordingFile; }
 
     /// Command vehicle to return to launch
     Q_INVOKABLE void guidedModeRTL(bool smartRTL);
@@ -491,7 +500,7 @@ public:
 
     bool joystickEnabled            () const;
     void setJoystickEnabled         (bool enabled);
-    void sendJoystickDataThreadSafe (float roll, float pitch, float yaw, float thrust, quint16 buttons);
+    bool sendJoystickDataThreadSafe (float roll, float pitch, float yaw, float thrust, quint16 buttons, bool keyboardInput = false);
 
     // Property accesors
     int id() const{ return _id; }
@@ -503,7 +512,7 @@ public:
 
     /// Sends a message to the specified link
     /// @return true: message sent, false: Link no longer connected
-    bool sendMessageOnLinkThreadSafe(LinkInterface* link, mavlink_message_t message);
+    bool sendMessageOnLinkThreadSafe(LinkInterface* link, mavlink_message_t message, mavlink_message_t* sentMessage = nullptr);
 
     /// Sends the specified messages multiple times to the vehicle in order to attempt to
     /// guarantee that it makes it to the vehicle.
@@ -939,6 +948,7 @@ public slots:
 signals:
     void coordinateChanged              (QGeoCoordinate coordinate);
     void joystickEnabledChanged         (bool enabled);
+    void keyboardRecordingStatusChanged ();
     void mavlinkMessageReceived         (const mavlink_message_t& message);
     void homePositionChanged            (const QGeoCoordinate& homePosition);
     void armedPositionChanged();
@@ -1153,6 +1163,10 @@ private:
 
     QTimer              _csvLogTimer;
     QFile               _csvLogFile;
+    KeyboardJoystickCsvWriter* _keyboardRecorder = nullptr;
+    QString             _keyboardRecordingStatus = QStringLiteral("OFF");
+    QString             _keyboardRecordingFile;
+    quint64             _keyboardRecordedCountFinal = 0;
 
     bool            _joystickEnabled = false;
 
