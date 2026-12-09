@@ -33,6 +33,16 @@ Rectangle {
     property bool   _communicationLost: _activeVehicle ? _activeVehicle.vehicleLinkManager.communicationLost : false
     property color  _mainStatusBGColor: qgcPal.brandingPurple
 
+    function fourGConfiguration() {
+        var configs = QGroundControl.linkManager.linkConfigurations
+        for (var i = 0; i < configs.count; ++i) {
+            var config = configs.get(i)
+            if (!config.dynamic && config.linkType === LinkConfiguration.TypeTcp &&
+                    config.name.toLowerCase().indexOf("4g") !== -1) return config
+        }
+        return null
+    }
+
     function dropMessageIndicatorTool() {
         if (currentToolbar === flyViewToolbar) {
             indicatorLoader.item.dropMessageIndicatorTool();
@@ -81,6 +91,26 @@ Rectangle {
         MainStatusIndicator {
             Layout.preferredHeight: viewButtonRow.height
             visible:                currentToolbar === flyViewToolbar
+        }
+
+        QGCButton {
+            id:                 fourGQuickConnect
+            visible:            currentToolbar === flyViewToolbar
+            text: {
+                var config = _root.fourGConfiguration()
+                return config ? (config.link ? qsTr("4G Disconnect") : qsTr("4G Connect")) : qsTr("4G Setup")
+            }
+            onClicked: {
+                var config = _root.fourGConfiguration()
+                if (!config) {
+                    mainWindow.showSettingsTool()
+                } else if (config.link) {
+                    config.link.disconnect()
+                    config.linkChanged()
+                } else {
+                    QGroundControl.linkManager.createConnectedLink(config)
+                }
+            }
         }
 
         QGCButton {

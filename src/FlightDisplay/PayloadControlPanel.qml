@@ -1,5 +1,6 @@
 import QtQuick                  2.12
 import QtQuick.Layouts          1.12
+import Qt.labs.settings         1.0
 
 import QGroundControl           1.0
 import QGroundControl.Controls  1.0
@@ -21,6 +22,9 @@ Item {
     property real heartbeatAgeMs: -1
     property real vehicleDataAgeMs: -1
     property bool commandLinkReady: false
+    property int loadedActuatorNumber: 1
+    property bool positionsReady: false
+    property bool loadingPositions: false
     readonly property bool linkReady: !!vehicle && vehicle.px4Firmware &&
                                        !vehicle.vehicleLinkManager.communicationLost && commandLinkReady
     readonly property int actuatorNumber: actuatorSelect.currentIndex + 1
@@ -38,11 +42,42 @@ Item {
         return isFinite(value) && value >= -1 && value <= 1 ? value : NaN
     }
 
+    function savedValues() {
+        try { return JSON.parse(positionSettings.positions) || {} }
+        catch (error) { return {} }
+    }
+
+    function savePositions() {
+        var values = savedValues()
+        var key = String(loadedActuatorNumber)
+        var positions = values[key] || {}
+        var fields = [openValue, closeValue, customValue]
+        var names = ["open", "close", "custom"]
+        for (var i = 0; i < fields.length; ++i) {
+            var parsed = parseActuatorValue(fields[i].text)
+            if (isFinite(parsed)) positions[names[i]] = fields[i].text.trim()
+            else if (fields[i].text.trim() === "") delete positions[names[i]]
+        }
+        values[key] = positions
+        positionSettings.positions = JSON.stringify(values)
+    }
+
+    function loadPositions(actuator) {
+        loadingPositions = true
+        var positions = savedValues()[String(actuator)] || {}
+        loadedActuatorNumber = actuator
+        openValue.text = positions.open || ""
+        closeValue.text = positions.close || ""
+        customValue.text = positions.custom || ""
+        loadingPositions = false
+    }
+
     function sendValue(value, name) {
         if (!linkReady || commandPending || cooldown.running || !isFinite(value)) {
             resultText = qsTr("Command blocked: check link, range or pending ACK")
             return
         }
+        savePositions()
         commandName = qsTr("Actuator %1 %2").arg(actuatorNumber).arg(name)
         commandPending = true
         resultText = qsTr("%1 queued; awaiting MAVLink ACK").arg(commandName)
@@ -68,6 +103,17 @@ Item {
         commandLinkReady = false
     }
     onLinkReadyChanged: if (!linkReady) resetState(qsTr("Vehicle link lost"))
+
+    Settings {
+        id: positionSettings
+        category: "PayloadControlPositions"
+        property string positions: "{}"
+    }
+
+    Component.onCompleted: {
+        loadPositions(actuatorNumber)
+        positionsReady = true
+    }
 
     Timer {
         interval: 500
@@ -174,9 +220,8 @@ Item {
                 model: [1, 2, 3, 4, 5, 6]
                 enabled: !panel.commandPending && !cooldown.running
                 onActivated: {
-                    openValue.text = ""
-                    closeValue.text = ""
-                    customValue.text = ""
+                    panel.savePositions()
+                    panel.loadPositions(panel.actuatorNumber)
                 }
             }
         }
@@ -184,7 +229,7 @@ Item {
         Row {
             spacing: 5
             QGCLabel { text: qsTr("OPEN") }
-            QGCTextField { id: openValue; width: ScreenTools.defaultFontPixelWidth * 8; placeholderText: qsTr("value") }
+            QGCTextField { id: openValue; width: ScreenTools.defaultFontPixelWidth * 8; placeholderText: qsTr("value"); onTextChanged: if (panel.positionsReady && !panel.loadingPositions) panel.savePositions() }
             QGCButton {
                 text: qsTr("Send OPEN")
                 focusPolicy: Qt.NoFocus
@@ -196,7 +241,7 @@ Item {
         Row {
             spacing: 5
             QGCLabel { text: qsTr("CLOSE") }
-            QGCTextField { id: closeValue; width: ScreenTools.defaultFontPixelWidth * 8; placeholderText: qsTr("value") }
+            QGCTextField { id: closeValue; width: ScreenTools.defaultFontPixelWidth * 8; placeholderText: qsTr("value"); onTextChanged: if (panel.positionsReady && !panel.loadingPositions) panel.savePositions() }
             QGCButton {
                 text: qsTr("Send CLOSE")
                 focusPolicy: Qt.NoFocus
@@ -208,7 +253,7 @@ Item {
         Row {
             spacing: 5
             QGCLabel { text: qsTr("Custom") }
-            QGCTextField { id: customValue; width: ScreenTools.defaultFontPixelWidth * 8; placeholderText: qsTr("value") }
+            QGCTextField { id: customValue; width: ScreenTools.defaultFontPixelWidth * 8; placeholderText: qsTr("value"); onTextChanged: if (panel.positionsReady && !panel.loadingPositions) panel.savePositions() }
             QGCButton {
                 text: qsTr("Send")
                 focusPolicy: Qt.NoFocus
@@ -218,6 +263,7 @@ Item {
             }
         }
         QGCLabel { text: qsTr("Last requested value: %1 (actual position unknown)").arg(isNaN(panel.lastRequestedValue) ? qsTr("none") : panel.lastRequestedValue.toFixed(2)); width: parent.width; wrapMode: Text.Wrap }
+        QGCLabel { text: qsTr("Positions are saved on this PC per actuator. Verify them after changing aircraft or hardware."); width: parent.width; wrapMode: Text.Wrap }
         QGCLabel { text: panel.resultText; width: parent.width; wrapMode: Text.Wrap }
         QGCLabel { text: qsTr("MAVLink ACK does not prove mechanical travel. Test without propellers."); width: parent.width; wrapMode: Text.Wrap }
       }
